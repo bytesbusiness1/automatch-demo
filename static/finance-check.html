@@ -150,6 +150,9 @@ input:focus,select:focus,textarea:focus{border-color:#5a5a5a}
       <div class="card">
         <h2>1 · The deal</h2>
         <div class="form-grid">
+          <div class="field"><label for="fname">First name</label><input id="fname" autocomplete="off" maxlength="28"></div>
+          <div class="field"><label for="mname">Middle name</label><input id="mname" autocomplete="off" maxlength="27"></div>
+          <div class="field"><label for="sname">Surname</label><input id="sname" autocomplete="off" maxlength="55"></div>
           <div class="field"><label for="idno">SA ID number</label><input id="idno" class="mono" inputmode="numeric" maxlength="15" autocomplete="off"><span class="small" id="id-msg"></span></div>
           <div class="field"><label for="net">Take-home pay per month (R)</label><input id="net" class="mono" type="number" min="0" step="100"></div>
           <div class="field"><label for="gross">Gross pay per month (R)</label><input id="gross" class="mono" type="number" min="0" step="100"></div>
@@ -583,7 +586,7 @@ const DOCS = [
   { key: 'quote', label: 'Vehicle quote', hint: 'Dealer quotation or offer to purchase. Vehicle price, deposit, trade-in, settlement, term and rate are read and filled in.', optional: true },
   { key: 'tradein', label: 'Trade-in settlement letter', hint: 'Needed only when a trade-in is owed on. The settlement amount is read.', cond: () => num('settle') > 0 }
 ];
-const state = { docs: {}, stmt: null, sample: false, auto: {}, found: {}, touched: {} };
+const state = { docs: {}, files: {}, stmt: null, sample: false, auto: {}, found: {}, touched: {} };
 const num = id => { const x = parseFloat($(id).value); return isNaN(x) ? 0 : x; };
 const readInputs = () => ({ net: num('net'), gross: num('gross'), debt: num('debt'), price: num('price'), deposit: num('deposit'), tv: num('tv'), settle: num('settle'), term: +$('term').value, rate: num('rate') });
 
@@ -626,10 +629,12 @@ async function handleFile(key, file) {
   const ext = (file.name.split('.').pop() || '').toLowerCase();
   const allowed = key === 'statements' ? ['csv', 'pdf', 'png', 'jpg', 'jpeg'] : ['pdf', 'png', 'jpg', 'jpeg'];
   const base = { name: file.name, size: file.size };
+  delete state.files[key];
   if (state.found.idno) delete state.found.idno[key];
   if (!allowed.includes(ext)) return setDoc(key, { ...base, status: 'bad', note: 'A .' + ext + ' file is not accepted. Use ' + allowed.join(', ') + '.' });
   if (file.size === 0) return setDoc(key, { ...base, status: 'bad', note: 'The file is empty.' });
   if (file.size > 10 * 1024 * 1024) return setDoc(key, { ...base, status: 'bad', note: 'The file is over 10 MB.' });
+  state.files[key] = file; // kept so it can be sent to Signio
   try {
     if (ext === 'pdf') {
       const head = await file.slice(0, 5).text();
@@ -837,7 +842,7 @@ function renderStatement() {
     '</tbody></table></div></div></div>';
 }
 
-let sentMsg = '';
+let sentMsg = '', consent = false, sending = false;
 function renderDealer(v, m, idRes, b, comp) {
   const checks = buildChecks(v, state.stmt, idRes, state.found);
   const hasFail = checks.some(c => c.state === 'fail');
@@ -859,8 +864,9 @@ function renderDealer(v, m, idRes, b, comp) {
     '<div class="two">' +
       '<div class="card"><div class="label-up">File summary</div><div class="band ' + b.cls + '"><span class="small">Band</span><span class="big">' + b.text + '</span></div>' +
         '<div class="kv small"><div class="muted">Documents received</div><div class="num">' + comp.got + ' of ' + comp.total + '</div><div class="muted">Pack status</div><div>' + (ready ? '<span class="pill good">Ready to send</span>' : '<span class="pill warn">Not ready</span>') + '</div></div>' +
-        '<div class="btn-row"><button class="btn primary" id="send-pack" type="button"' + (ready ? '' : ' disabled') + '>Send pack to lenders (simulated)</button></div>' +
-        '<p class="note-box small" id="send-msg"' + (sentMsg ? '' : ' hidden') + '>' + esc(sentMsg) + '</p>' +
+        '<label class="small" style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="consent"' + (consent ? ' checked' : '') + '><span>The applicant agrees that these details and documents are sent to Signio and the lenders for a finance application.</span></label>' +
+        '<div class="btn-row"><button class="btn primary" id="send-pack" type="button"' + (ready && consent && !sending ? '' : ' disabled') + '>' + (sending ? 'Sending…' : 'Send to Signio (stage test)') + '</button></div>' +
+        '<p class="note-box small" id="send-msg" style="white-space:pre-line"' + (sentMsg ? '' : ' hidden') + '>' + esc(sentMsg) + '</p>' +
         (ready ? '' : '<p class="small muted">The pack unlocks when every required document is received, a statement has been read and no check has failed.</p>') +
       '</div>' +
       '<div class="card"><h2>Checks</h2><ul class="checks">' + checks.map(c => '<li>' + pillFor(c.state) + '<span>' + esc(c.label) + '</span><span class="note">' + esc(c.note) + '</span></li>').join('') + '</ul></div>' +
@@ -876,11 +882,11 @@ function renderDealer(v, m, idRes, b, comp) {
 }
 
 function setInputs(o) { Object.keys(o).forEach(k => { $(k).value = o[k]; }); }
-function resetState() { state.docs = {}; state.stmt = null; sentMsg = ''; clearAllAuto(); state.touched = {}; }
+function resetState() { state.docs = {}; state.files = {}; state.stmt = null; sentMsg = ''; clearAllAuto(); state.touched = {}; }
 function loadSample(variant) {
   resetState();
   state.sample = true;
-  setInputs({ idno: makeSampleID(), net: 28400, gross: 36500, debt: 0, price: 349900, deposit: 15000, tv: 60000, settle: 78000, term: 72, rate: 12.5 });
+  setInputs({ fname: 'Test', mname: 'Sample', sname: 'Applicant', idno: makeSampleID(), net: 28400, gross: 36500, debt: 0, price: 349900, deposit: 15000, tv: 60000, settle: 78000, term: 72, rate: 12.5 });
   ['id', 'licence', 'address', 'payslip', 'tradein'].forEach(k => {
     state.docs[k] = { name: { id: 'id_front_back.jpg', licence: 'licence.jpg', address: 'municipal_account.pdf', payslip: 'payslip_latest.pdf', tradein: 'settlement_letter.pdf' }[k] + ' (sample)', size: 0, status: 'ok', note: 'Sample document.' };
   });
@@ -891,7 +897,7 @@ function loadSample(variant) {
 }
 function clearAll() {
   resetState(); state.sample = false;
-  ['idno', 'net', 'gross', 'debt', 'price', 'deposit', 'tv', 'settle'].forEach(k => { $(k).value = ''; });
+  ['fname', 'mname', 'sname', 'idno', 'net', 'gross', 'debt', 'price', 'deposit', 'tv', 'settle'].forEach(k => { $(k).value = ''; });
   $('term').value = '72'; $('rate').value = '12.5';
   $('banner-text').textContent = 'Everything is cleared. Enter your own figures and upload documents, or load a sample.';
   renderDocs(); update();
@@ -912,12 +918,27 @@ $('doc-list').addEventListener('drop', e => { const li = e.target.closest('.doc'
 $('load-clean').addEventListener('click', () => loadSample('clean'));
 $('load-flags').addEventListener('click', () => loadSample('flags'));
 $('clear-all').addEventListener('click', clearAll);
-$('dealer-body').addEventListener('click', e => {
-  if (e.target.id === 'send-pack') {
-    sentMsg = 'Simulated. In production this would send one structured file, with the verified income and the checks above, to the lenders the dealer chooses. Nothing has left this page.';
-    update();
-  }
-});
+$('dealer-body').addEventListener('change', e => { if (e.target.id === 'consent') { consent = e.target.checked; update(); } });
+async function sendPack() {
+  const names = { first_name: $('fname').value.trim(), middle_name: $('mname').value.trim(), surname: $('sname').value.trim() };
+  if (Object.values(names).some(n => n.length < 3)) { sentMsg = 'Enter the first name, middle name and surname (at least 3 letters each). Signio requires all three.'; return update(); }
+  const v = readInputs();
+  const fd = new FormData();
+  fd.append('application', JSON.stringify({ ...names, id_number: $('idno').value, net: v.net, gross: v.gross, debt: v.debt,
+    price: v.price, deposit: v.deposit, trade_in: v.tv, settlement: v.settle, term: v.term, rate: v.rate }));
+  DOCS.forEach(d => { const f = state.files[d.key], i = state.docs[d.key]; if (f && i && i.status !== 'bad') fd.append(d.key, f, f.name); });
+  sending = true; sentMsg = 'Sending to Signio…'; update();
+  try {
+    const r = await fetch('/api/signio/submit', { method: 'POST', body: fd });
+    const j = await r.json().catch(() => ({}));
+    const lines = [j.message || (typeof j.detail === 'string' ? j.detail : 'Something went wrong (HTTP ' + r.status + ').')];
+    if (j.reference) lines.push('Signio reference: ' + j.reference);
+    (j.documents || []).forEach(d => { const lbl = (DOCS.find(x => x.key === d.key) || {}).label || d.key; lines.push('• ' + lbl + ': ' + d.message); });
+    sentMsg = lines.join('\n');
+  } catch (err) { sentMsg = 'Could not reach the server. Check your connection and try again.'; }
+  sending = false; update();
+}
+$('dealer-body').addEventListener('click', e => { if (e.target.id === 'send-pack' && !sending) sendPack(); });
 
 loadSample('clean');
 </script>

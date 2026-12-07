@@ -9,3 +9,16 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.7
+      # Signio integration. The secret values are typed into Render's dashboard, not stored here.
+      - key: SIGNIO_ENABLED
+        value: "true"
+      - key: SIGNIO_BASE_URL
+        value: https://stage2.signio.co.za/SignioAPI/api/3rdParty
+      - key: SIGNIO_THIRD_PARTY_CODE
+        sync: false
+      - key: SIGNIO_USERNAME
+        sync: false
+      - key: SIGNIO_PASSWORD
+        sync: false
+      - key: SIGNIO_AUTH_TOKEN
+        sync: false

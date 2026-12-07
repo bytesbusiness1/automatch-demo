@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+
+from . import signio
 
 from .analysis import (
     LISTINGS_BY_ID,
@@ -141,6 +145,44 @@ def get_listing(listing_id: str):
         "analysis": analyse(l),
         "alternatives": alternatives(l),
         "siblings": siblings,
+    }
+
+
+@app.get("/api/signio/status")
+def signio_status():
+    """Lets the page know whether sending to Signio is switched on (no secrets are returned)."""
+    return {"enabled": signio.enabled()}
+
+
+@app.post("/api/signio/submit")
+async def signio_submit(request: Request):
+    """Receives the finance pack from finance-check.html and forwards it to Signio.
+
+    Multipart form: `application` (JSON text) plus one file field per document key
+    (id, licence, address, statements, payslip, quote, tradein).
+    """
+    try:
+        signio.check_rate_limit()
+        form = await request.form()
+        try:
+            application = json.loads(form.get("application") or "")
+        except ValueError:
+            raise signio.SubmissionError("The application data was missing or unreadable.", 400)
+        files: dict[str, tuple[str, bytes]] = {}
+        for key in signio.DOC_TYPES:
+            upload = form.get(key)
+            if upload is not None and hasattr(upload, "read"):
+                data = await upload.read()
+                if data:
+                    files[key] = (upload.filename or key, data)
+        result = await signio.submit(application, files)
+    except signio.SubmissionError as e:
+        return JSONResponse({"ok": False, "message": str(e)}, status_code=e.status)
+    return {
+        "ok": result.ok,
+        "message": result.message,
+        "reference": result.reference,
+        "documents": [d.__dict__ for d in result.documents],
     }
 
 
