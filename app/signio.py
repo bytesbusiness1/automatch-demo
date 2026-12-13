@@ -10,6 +10,7 @@ and Signio's reference numbers.
 from __future__ import annotations
 
 import base64
+import datetime
 import logging
 import os
 import re
@@ -129,6 +130,57 @@ def build_application_xml(app: dict) -> str:
     if not 0 <= rate <= 40:
         raise SubmissionError("Interest rate must be between 0 and 40.")
 
+    # Optional extras. A value is only sent when it was filled in.
+    extras: list[tuple[str, str]] = []
+    km = re.sub(r"[\s,]", "", str(app.get("km") or ""))
+    if km:
+        if not (km.isdigit() and len(km) <= 7):
+            raise SubmissionError("Odometer reading must be a whole number of up to 7 digits.")
+        extras.append(("kilometerReading", str(int(km))))
+    work_phone = re.sub(r"[\s\-()]", "", str(app.get("work_phone") or ""))
+    work_type = str(app.get("work_phone_type") or "").strip()
+    if work_phone or work_type:
+        if not re.fullmatch(r"\d{10}", work_phone):
+            raise SubmissionError("Work phone number must be exactly 10 digits.")
+        if work_type not in {"Land line", "Cell"}:
+            raise SubmissionError("Choose whether the work phone number is a Land line or a Cell.")
+        extras.append(("customerWorkPhoneNumberType", work_type))
+        extras.append(("customerWorkPhoneNumber", work_phone))
+
+    # Vehicle chosen on the page (all optional).
+    vehicle = app.get("vehicle")
+    if isinstance(vehicle, dict) and vehicle:
+        def _text(x: object, limit: int) -> str:
+            return re.sub(r"[^A-Za-z0-9 .\-/+()']", "", str(x or "")).strip().upper()[:limit]
+        make = _text(vehicle.get("make"), 30)
+        model = _text(f"{vehicle.get('model', '')} {vehicle.get('variant', '')}", 60)
+        year = str(vehicle.get("year") or "")
+        if not (make and model):
+            raise SubmissionError("The chosen vehicle is missing its make or model.")
+        if not (year.isdigit() and 1980 <= int(year) <= datetime.date.today().year + 1):
+            raise SubmissionError("The chosen vehicle has an invalid year.")
+        extras += [
+            ("articleType", "Motor Vehicle"),
+            ("articleCondition", "New" if vehicle.get("condition") == "New" else "Used"),
+            ("articleUse", "Private"),
+            ("make", make),
+            ("model", model),
+            ("yearOfFirstRegistration", year),
+        ]
+        colour = _text(vehicle.get("colour"), 30)
+        if colour:
+            extras.append(("articleColour", colour))
+
+    # Date of birth, gender and nationality are printed inside every South African ID number.
+    yy, mm, dd = int(id_number[0:2]), int(id_number[2:4]), int(id_number[4:6])
+    year = 1900 + yy if yy > time.gmtime().tm_year % 100 else 2000 + yy
+    try:
+        datetime.date(year, mm, dd)
+    except ValueError:
+        raise SubmissionError("The birth date inside the ID number is not a real date.")
+    dob = f"{year:04d}{mm:02d}{dd:02d}"
+    gender = "Male" if int(id_number[6:10]) >= 5000 else "Female"
+
     fields: list[tuple[str, str]] = [
         ("thirdPartyVendorCode", _setting("SIGNIO_THIRD_PARTY_CODE")),
         ("customerFirstName", first),
@@ -136,12 +188,15 @@ def build_application_xml(app: dict) -> str:
         ("customerSurname", surname),
         ("customerIdType", "South African Valid ID"),
         ("customerIdNumber", id_number),
+        ("customerDateOfBirth", dob),
+        ("customerGender", gender),
         ("sumIncomeCustomerGrossRemuneration", _fmt(gross)),
         ("addIncomeCustomerNetTakeHomePay", _fmt(net)),
         ("customerTotalMonthlyIncome", _fmt(net)),
         ("sumExpensesCustomerLoanRepayments", _fmt(debt)),
         ("purchasePriceIncludingVat", _fmt(price)),
-        ("cashDeposit", _fmt(deposit)),
+        ("deposit", _fmt(deposit + trade_in)),  # "Total Deposit" (cash + trade-in) in the field list
+        ("cashDeposit", _fmt(deposit)),         # also in the spec's sample message
         ("tradeInDeposit", _fmt(trade_in)),
         ("settleExistingInstallment", "Yes" if settle > 0 else "No"),
         ("settlementAmount", _fmt(settle)),
@@ -150,7 +205,7 @@ def build_application_xml(app: dict) -> str:
         ("interestRate", f"{rate:.2f}"),
         ("thirdPartyAppSource", (_setting("SIGNIO_APP_SOURCE", "AutoMatch"))[:15]),
         ("xsdVersion", XSD_VERSION),
-    ]
+    ] + extras
 
     root = ET.Element("signioPackage")
     bundle = ET.SubElement(root, "dataBundle")

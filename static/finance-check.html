@@ -92,6 +92,11 @@ td.r,th.r{text-align:right}
 .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:20px}
 ul.plain{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
 .note-box{background:var(--surface-2);border-radius:8px;padding:10px 12px;font-size:.88rem}
+.vlist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:340px;overflow:auto}
+.vitem{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;text-align:left;font:inherit;color:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);cursor:pointer}
+.vitem:hover,.vitem:focus{border-color:#666;outline:none}
+.vitem .t{font-weight:600}.vitem .p{font-weight:600;white-space:nowrap}
+.tick{display:flex;gap:10px;align-items:flex-start}.tick input[type=checkbox]{width:auto;flex:none;margin:3px 0 0}
 @media (prefers-reduced-motion:no-preference){.bar i{transition:width .3s}}
 </style>
 
@@ -127,7 +132,7 @@ input:focus,select:focus,textarea:focus{border-color:#5a5a5a}
     <div class="sub" style="display:flex;flex-direction:column;gap:6px">
       <div class="label-up">Dealer-side vehicle finance pre-qualification</div>
       <h1>Finance File Check</h1>
-      <p class="muted small">Collects the buyer's documents, reads the bank statement, and shows a likely, borderline or unlikely band with what to fix before the bank's own assessment. Everything runs in this page. Nothing is uploaded anywhere.</p>
+      <p class="muted small">Collects the buyer's documents, reads the bank statement, and shows a likely, borderline or unlikely band with what to fix before the bank's own assessment. Everything is read in this page. Nothing is sent anywhere until the dealer ticks the consent box and presses Send.</p>
     </div>
     <div class="tabs" role="tablist" aria-label="Views">
       <button role="tab" id="tab-buyer" aria-selected="true" data-view="buyer">Buyer</button>
@@ -147,6 +152,14 @@ input:focus,select:focus,textarea:focus{border-color:#5a5a5a}
   <!-- BUYER -->
   <section id="view-buyer" class="cols" aria-labelledby="tab-buyer">
     <div class="stack">
+      <div class="card" id="vehicle-card">
+        <h2>Vehicle <span class="muted small">optional</span></h2>
+        <div class="field"><label for="vq">Find the car by make, model, year or dealer</label>
+          <input id="vq" autocomplete="off" placeholder="For example: Polo Vivo, Hilux 2021, Ford Ranger"></div>
+        <ul class="vlist" id="vlist" hidden></ul>
+        <div class="note-box small" id="vchosen" hidden></div>
+      </div>
+
       <div class="card">
         <h2>1 · The deal</h2>
         <div class="form-grid">
@@ -164,6 +177,10 @@ input:focus,select:focus,textarea:focus{border-color:#5a5a5a}
           <div class="field"><label for="term">Term</label>
             <select id="term"><option value="36">36 months</option><option value="48">48 months</option><option value="60">60 months</option><option value="72" selected>72 months</option><option value="84">84 months</option></select></div>
           <div class="field"><label for="rate">Interest rate (% a year)</label><input id="rate" class="mono" type="number" min="0" max="40" step="0.25" value="12.5"></div>
+          <div class="field"><label for="km">Odometer reading (km) <span class="muted">optional</span></label><input id="km" class="mono" type="number" min="0" max="9999999" step="1"></div>
+          <div class="field"><label for="wphone">Work phone number <span class="muted">optional</span></label><input id="wphone" class="mono" inputmode="numeric" maxlength="10" autocomplete="off" placeholder="10 digits"></div>
+          <div class="field"><label for="wtype">Work phone type</label>
+            <select id="wtype"><option value="">Not selected</option><option value="Land line">Land line</option><option value="Cell">Cell</option></select></div>
         </div>
         <p class="small muted">The interest rate is an estimate you set. Banks price each buyer on their own risk profile.</p>
       </div>
@@ -490,6 +507,37 @@ function findIDs(text) {
   const all = [...c];
   return { valid: all.filter(x => checkID(x).ok), invalid: all.filter(x => !checkID(x).ok) };
 }
+// Names on a South African ID. The smart card prints "Surname" and "Names"; the green book prints
+// "Surname / Van" and "Forenames / Voornames". The value may follow on the same line or on the next one.
+const NAME_SURNAME_LAB = /^(?:surname(?:\s*\/\s*van)?|van\s*\/\s*surname|van\s*:)\s*[:.\-]*\s*(.*)$/i;
+const NAME_GIVEN_LAB = /^(?:(?:fore?names?|first\s*names?|given\s*names?|names?)(?:\s*\/\s*(?:voorna(?:a)?me?n?s?|voornam(?:e|s)|names?))?|voorna(?:a)?me?n?s?(?:\s*\/\s*\w+)?)\s*[:.\-]*\s*(.*)$/i;
+const NAME_STOP = /\b(identity|number|sex|gender|nationality|citizen|status|country|date|birth|born|republic|south\s*africa|card|document|signature|id)\b/i;
+const titleCase = n => n.toLowerCase().replace(/(^|[\s\-'’])([a-zà-ÿ])/g, (m, a, b) => a + b.toUpperCase());
+function cleanNameValue(v) {
+  v = String(v || '').replace(/[^A-Za-zÀ-ÿ'’\- ]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (v.length < 2 || v.length > 60 || NAME_STOP.test(v) || NAME_SURNAME_LAB.test(v) || NAME_GIVEN_LAB.test(v)) return '';
+  return v;
+}
+function extractNames(text) {
+  const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const grab = (re, i) => {
+    const m = re.exec(lines[i]);
+    if (!m) return null;
+    const same = cleanNameValue(m[1]);
+    if (same) return same;
+    for (let j = i + 1; j <= i + 2 && j < lines.length; j++) { const v = cleanNameValue(lines[j]); if (v) return v; }
+    return null;
+  };
+  let surname = null, given = null;
+  for (let i = 0; i < lines.length; i++) {
+    if (!surname && NAME_SURNAME_LAB.test(lines[i])) surname = grab(NAME_SURNAME_LAB, i);
+    else if (!given && NAME_GIVEN_LAB.test(lines[i])) given = grab(NAME_GIVEN_LAB, i);
+  }
+  const out = {};
+  if (given) { const t = titleCase(given).split(' '); out.fname = t[0].slice(0, 28); if (t.length > 1) out.mname = t.slice(1).join(' ').slice(0, 27); }
+  if (surname) out.sname = titleCase(surname).slice(0, 55);
+  return out;
+}
 function extractFromText(key, text) {
   const out = { fields: {}, ids: [], notes: [] };
   const t = String(text || '');
@@ -497,6 +545,11 @@ function extractFromText(key, text) {
     const f = findIDs(t);
     if (f.valid.length) { out.ids = f.valid; out.fields.idno = f.valid[0]; }
     else if (f.invalid.length) out.notes.push('A 13-digit number was found but it fails the ID check, so it was not used.');
+  }
+  if (key === 'id') {
+    const n = extractNames(t);
+    Object.assign(out.fields, n);
+    if (!n.fname && !n.sname && t.replace(/\s/g, '').length >= 40) out.notes.push('The names could not be read from this document. Type them in above.');
   }
   if (key === 'payslip') {
     let net = amountAfter(NET_LABEL, t), gross = amountAfter(GROSS_LABEL, t);
@@ -586,17 +639,17 @@ const DOCS = [
   { key: 'quote', label: 'Vehicle quote', hint: 'Dealer quotation or offer to purchase. Vehicle price, deposit, trade-in, settlement, term and rate are read and filled in.', optional: true },
   { key: 'tradein', label: 'Trade-in settlement letter', hint: 'Needed only when a trade-in is owed on. The settlement amount is read.', cond: () => num('settle') > 0 }
 ];
-const state = { docs: {}, files: {}, stmt: null, sample: false, auto: {}, found: {}, touched: {} };
+const state = { vehicle: null, docs: {}, files: {}, stmt: null, sample: false, auto: {}, found: {}, touched: {} };
 const num = id => { const x = parseFloat($(id).value); return isNaN(x) ? 0 : x; };
 const readInputs = () => ({ net: num('net'), gross: num('gross'), debt: num('debt'), price: num('price'), deposit: num('deposit'), tv: num('tv'), settle: num('settle'), term: +$('term').value, rate: num('rate') });
 
 function setDoc(key, info) { state.docs[key] = info; renderDocs(); update(); }
 
-const FIELD_LABEL = { idno: 'ID number', net: 'take-home pay', gross: 'gross pay', debt: 'other monthly instalments', price: 'vehicle price', deposit: 'deposit', tv: 'trade-in value', settle: 'trade-in settlement', term: 'term', rate: 'interest rate' };
-const SRC_LABEL = { id: 'ID document', licence: "driver's licence", payslip: 'payslip', statements: 'bank statement', quote: 'vehicle quote', tradein: 'settlement letter' };
+const FIELD_LABEL = { km: 'odometer reading', fname: 'first name', mname: 'middle name', sname: 'surname', idno: 'ID number', net: 'take-home pay', gross: 'gross pay', debt: 'other monthly instalments', price: 'vehicle price', deposit: 'deposit', tv: 'trade-in value', settle: 'trade-in settlement', term: 'term', rate: 'interest rate' };
+const SRC_LABEL = { vehicle: 'selected vehicle', id: 'ID document', licence: "driver's licence", payslip: 'payslip', statements: 'bank statement', quote: 'vehicle quote', tradein: 'settlement letter' };
 // When two documents could fill the same field, the higher number wins over an earlier automatic fill.
-const PRI = { idno: { id: 3, licence: 2, payslip: 1 }, net: { payslip: 2, statements: 1 }, gross: { payslip: 1 }, debt: { statements: 1 }, price: { quote: 1 }, deposit: { quote: 1 }, tv: { quote: 1 }, settle: { tradein: 3, quote: 2 }, term: { quote: 1 }, rate: { quote: 1 } };
-const showField = (f, v) => f === 'idno' ? String(v) : f === 'term' ? v + ' months' : f === 'rate' ? v + '%' : fmt(v);
+const PRI = { fname: { id: 3 }, mname: { id: 3 }, sname: { id: 3 }, idno: { id: 3, licence: 2, payslip: 1 }, net: { payslip: 2, statements: 1 }, gross: { payslip: 1 }, debt: { statements: 1 }, price: { quote: 2, vehicle: 1 }, km: { vehicle: 1 }, deposit: { quote: 1 }, tv: { quote: 1 }, settle: { tradein: 3, quote: 2 }, term: { quote: 1 }, rate: { quote: 1 } };
+const showField = (f, v) => f === 'km' ? Math.round(+v).toLocaleString('en-ZA') + ' km' : f === 'idno' || f === 'fname' || f === 'mname' || f === 'sname' ? String(v) : f === 'term' ? v + ' months' : f === 'rate' ? v + '%' : fmt(v);
 
 function unmark(f) {
   const el = $(f); if (!el) return;
@@ -616,9 +669,10 @@ function applyFills(src, fields) {
   const filled = [], clashes = [];
   Object.keys(fields).forEach(f => {
     const val = fields[f], el = $(f), cur = el.value.trim(), a = state.auto[f], pri = (PRI[f] || {})[src] || 1;
-    const same = f === 'idno' ? cur.replace(/\s/g, '') === String(val) : cur !== '' && Math.abs(num(f) - val) < 1;
+    const isName = f === 'fname' || f === 'mname' || f === 'sname';
+    const same = isName ? cur.toLowerCase() === String(val).toLowerCase() : f === 'idno' ? cur.replace(/\s/g, '') === String(val) : cur !== '' && Math.abs(num(f) - val) < 1;
     if (same) return;
-    const userSet = cur !== '' && !a && (f === 'term' || f === 'rate' ? !!state.touched[f] : true); // the page's own defaults for term and rate are not user entries
+    const userSet = cur !== '' && !a && (f === 'term' || f === 'rate' || state.sample ? !!state.touched[f] : true); // defaults and loaded sample values are not user entries
     if (!userSet || (a && pri >= a.pri)) { el.value = val; state.auto[f] = { src, pri }; mark(f, src); filled.push(f); }
     else clashes.push({ f, val, cur });
   });
@@ -842,11 +896,28 @@ function renderStatement() {
     '</tbody></table></div></div></div>';
 }
 
-let sentMsg = '', consent = false, sending = false;
+let sentMsg = '', consent = false, sending = false, dealerKm = false, kmVerified = false;
 function renderDealer(v, m, idRes, b, comp) {
   const checks = buildChecks(v, state.stmt, idRes, state.found);
   const hasFail = checks.some(c => c.state === 'fail');
   const ready = comp.got === comp.total && !hasFail && !!state.stmt;
+  const veh = state.vehicle, kmVal = $('km').value.trim();
+  const kmWhere = dealerKm ? 'Entered by the dealer' : (state.auto.km && state.auto.km.src === 'vehicle') ? 'From the listing (advertised by the dealer)' : kmVal ? 'Entered by the buyer' : 'Not entered yet';
+  const kmOk = !veh || (kmVal !== '' && kmVerified);
+  const vehCard = '<div class="card"><h2>Vehicle and odometer</h2>' + (veh ?
+    '<div class="kv small"><div class="muted">Vehicle</div><div><strong>' + esc(veh.title) + '</strong></div>' +
+    '<div class="muted">Listed by</div><div>' + esc(veh.dealer + ', ' + veh.city) + '</div>' +
+    '<div class="muted">Details</div><div>' + esc(veh.year + ' · ' + veh.condition + ' · ' + veh.colour) + '</div>' +
+    '<div class="muted">Listing price</div><div class="num">' + fmt(veh.price) + '</div>' +
+    '<div class="muted">Price in this deal</div><div class="num">' + (v.price ? fmt(v.price) : 'Not entered') + '</div>' +
+    '<div class="muted">Deposit</div><div class="num">' + fmt(v.deposit) + '</div>' +
+    '<div class="muted">Trade-in (value less settlement)</div><div class="num">' + fmt(v.tv - v.settle) + '</div>' +
+    (m ? '<div class="muted">Amount financed</div><div class="num">' + fmt(m.financed) + '</div><div class="muted">Instalment (' + v.term + ' months at ' + v.rate + '%)</div><div class="num">' + fmt(m.inst) + '</div>' : '') +
+    '</div>' + (v.price && v.price !== veh.price ? '<p class="note-box small">The price in this deal (' + fmt(v.price) + ') is different from the listing price (' + fmt(veh.price) + ').</p>' : '')
+    : '<p class="small muted">No vehicle has been chosen. Pick one on the Buyer tab so the car, its price and its odometer reading stay together.</p>') +
+    '<div class="field"><label for="dealer-km">Odometer reading (km)</label><input id="dealer-km" class="mono" type="number" min="0" max="9999999" step="1" value="' + esc(kmVal) + '"><span class="small muted" id="km-where">' + kmWhere + '</span></div>' +
+    (veh ? '<label class="small tick"><input type="checkbox" id="km-ok"' + (kmVerified ? ' checked' : '') + '><span>I have checked this reading against the car\'s dashboard.</span></label>' : '') +
+    '</div>';
   const pillFor = s => s === 'pass' ? '<span class="pill good">Pass</span>' : s === 'warn' ? '<span class="pill warn">Review</span>' : s === 'fail' ? '<span class="pill bad">Fail</span>' : '<span class="pill none">Unknown</span>';
   const rows = m ? [
     ['Income used', fmt(m.net) + ' (' + m.netSource + ')'],
@@ -861,12 +932,14 @@ function renderDealer(v, m, idRes, b, comp) {
     ['Debt to income including the car', pct(m.dti)]
   ] : [];
   $('dealer-body').innerHTML =
+    vehCard +
     '<div class="two">' +
       '<div class="card"><div class="label-up">File summary</div><div class="band ' + b.cls + '"><span class="small">Band</span><span class="big">' + b.text + '</span></div>' +
-        '<div class="kv small"><div class="muted">Documents received</div><div class="num">' + comp.got + ' of ' + comp.total + '</div><div class="muted">Pack status</div><div>' + (ready ? '<span class="pill good">Ready to send</span>' : '<span class="pill warn">Not ready</span>') + '</div></div>' +
-        '<label class="small" style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="consent"' + (consent ? ' checked' : '') + '><span>The applicant agrees that these details and documents are sent to Signio and the lenders for a finance application.</span></label>' +
-        '<div class="btn-row"><button class="btn primary" id="send-pack" type="button"' + (ready && consent && !sending ? '' : ' disabled') + '>' + (sending ? 'Sending…' : 'Send to Signio (stage test)') + '</button></div>' +
+        '<div class="kv small"><div class="muted">Vehicle</div><div>' + (veh ? esc(veh.title) + (kmVal ? ' · ' + Math.round(+kmVal).toLocaleString('en-ZA') + ' km' : ' · odometer not entered') : '<span class="muted">Not selected</span>') + '</div><div class="muted">Documents received</div><div class="num">' + comp.got + ' of ' + comp.total + '</div><div class="muted">Pack status</div><div>' + (ready ? '<span class="pill good">Ready to send</span>' : '<span class="pill warn">Not ready</span>') + '</div></div>' +
+        '<label class="small tick"><input type="checkbox" id="consent"' + (consent ? ' checked' : '') + '><span>The applicant agrees that these details and documents are sent to Signio and the lenders for a finance application.</span></label>' +
+        '<div class="btn-row"><button class="btn primary" id="send-pack" type="button"' + (ready && consent && kmOk && !sending ? '' : ' disabled') + '>' + (sending ? 'Sending…' : 'Send to Signio (stage test)') + '</button></div>' +
         '<p class="note-box small" id="send-msg" style="white-space:pre-line"' + (sentMsg ? '' : ' hidden') + '>' + esc(sentMsg) + '</p>' +
+        (kmOk ? '' : '<p class="small muted">Enter the odometer reading and tick the box to say it was checked against the car.</p>') +
         (ready ? '' : '<p class="small muted">The pack unlocks when every required document is received, a statement has been read and no check has failed.</p>') +
       '</div>' +
       '<div class="card"><h2>Checks</h2><ul class="checks">' + checks.map(c => '<li>' + pillFor(c.state) + '<span>' + esc(c.label) + '</span><span class="note">' + esc(c.note) + '</span></li>').join('') + '</ul></div>' +
@@ -882,11 +955,11 @@ function renderDealer(v, m, idRes, b, comp) {
 }
 
 function setInputs(o) { Object.keys(o).forEach(k => { $(k).value = o[k]; }); }
-function resetState() { state.docs = {}; state.files = {}; state.stmt = null; sentMsg = ''; clearAllAuto(); state.touched = {}; }
+function resetState() { state.vehicle = null; dealerKm = false; kmVerified = false; renderVehicle(); state.docs = {}; state.files = {}; state.stmt = null; sentMsg = ''; clearAllAuto(); state.touched = {}; }
 function loadSample(variant) {
   resetState();
   state.sample = true;
-  setInputs({ fname: 'Test', mname: 'Sample', sname: 'Applicant', idno: makeSampleID(), net: 28400, gross: 36500, debt: 0, price: 349900, deposit: 15000, tv: 60000, settle: 78000, term: 72, rate: 12.5 });
+  setInputs({ fname: 'Test', mname: 'Sample', sname: 'Applicant', idno: makeSampleID(), net: 28400, gross: 36500, debt: 0, price: 349900, deposit: 15000, tv: 60000, settle: 78000, term: 72, rate: 12.5, km: 45000, wphone: '0514033438', wtype: 'Land line' });
   ['id', 'licence', 'address', 'payslip', 'tradein'].forEach(k => {
     state.docs[k] = { name: { id: 'id_front_back.jpg', licence: 'licence.jpg', address: 'municipal_account.pdf', payslip: 'payslip_latest.pdf', tradein: 'settlement_letter.pdf' }[k] + ' (sample)', size: 0, status: 'ok', note: 'Sample document.' };
   });
@@ -897,7 +970,7 @@ function loadSample(variant) {
 }
 function clearAll() {
   resetState(); state.sample = false;
-  ['fname', 'mname', 'sname', 'idno', 'net', 'gross', 'debt', 'price', 'deposit', 'tv', 'settle'].forEach(k => { $(k).value = ''; });
+  ['fname', 'mname', 'sname', 'idno', 'net', 'gross', 'debt', 'price', 'deposit', 'tv', 'settle', 'km', 'wphone', 'wtype'].forEach(k => { $(k).value = ''; });
   $('term').value = '72'; $('rate').value = '12.5';
   $('banner-text').textContent = 'Everything is cleared. Enter your own figures and upload documents, or load a sample.';
   renderDocs(); update();
@@ -914,18 +987,32 @@ $('doc-list').addEventListener('change', e => { if (e.target.matches('input[type
 $('doc-list').addEventListener('dragover', e => { const li = e.target.closest('.doc'); if (li) { e.preventDefault(); li.classList.add('drag'); } });
 $('doc-list').addEventListener('dragleave', e => { const li = e.target.closest('.doc'); if (li) li.classList.remove('drag'); });
 $('doc-list').addEventListener('drop', e => { const li = e.target.closest('.doc'); if (li) { e.preventDefault(); li.classList.remove('drag'); if (e.dataTransfer.files[0]) handleFile(li.dataset.key, e.dataTransfer.files[0]); } });
-['idno', 'net', 'gross', 'debt', 'price', 'deposit', 'tv', 'settle', 'term', 'rate'].forEach(id => $(id).addEventListener('input', () => { clearAuto(id); state.touched[id] = true; if (id === 'settle') renderDocs(); update(); }));
+['fname', 'mname', 'sname', 'idno', 'net', 'gross', 'debt', 'price', 'deposit', 'tv', 'settle', 'term', 'rate', 'km'].forEach(id => $(id).addEventListener('input', () => { clearAuto(id); state.touched[id] = true; if (id === 'km') { dealerKm = false; kmVerified = false; } if (id === 'settle') renderDocs(); update(); }));
 $('load-clean').addEventListener('click', () => loadSample('clean'));
 $('load-flags').addEventListener('click', () => loadSample('flags'));
 $('clear-all').addEventListener('click', clearAll);
-$('dealer-body').addEventListener('change', e => { if (e.target.id === 'consent') { consent = e.target.checked; update(); } });
+function dealerKmTyped(el) {
+  // Updates the page without re-drawing it, so the cursor stays in the box while the dealer types.
+  $('km').value = el.value.replace(/\D/g, ''); clearAuto('km'); state.touched.km = true; dealerKm = true; kmVerified = false;
+  const ok = $('km-ok'); if (ok) ok.checked = false;
+  const w = $('km-where'); if (w) w.textContent = 'Entered by the dealer';
+  const b = $('send-pack'); if (b) b.disabled = true;
+}
+$('dealer-body').addEventListener('input', e => { if (e.target.id === 'dealer-km') dealerKmTyped(e.target); });
+$('dealer-body').addEventListener('change', e => {
+  if (e.target.id === 'consent') { consent = e.target.checked; update(); }
+  else if (e.target.id === 'km-ok') { kmVerified = e.target.checked; update(); }
+  else if (e.target.id === 'dealer-km') update();
+});
 async function sendPack() {
   const names = { first_name: $('fname').value.trim(), middle_name: $('mname').value.trim(), surname: $('sname').value.trim() };
   if (Object.values(names).some(n => n.length < 3)) { sentMsg = 'Enter the first name, middle name and surname (at least 3 letters each). Signio requires all three.'; return update(); }
   const v = readInputs();
   const fd = new FormData();
   fd.append('application', JSON.stringify({ ...names, id_number: $('idno').value, net: v.net, gross: v.gross, debt: v.debt,
-    price: v.price, deposit: v.deposit, trade_in: v.tv, settlement: v.settle, term: v.term, rate: v.rate }));
+    price: v.price, deposit: v.deposit, trade_in: v.tv, settlement: v.settle, term: v.term, rate: v.rate,
+    vehicle: state.vehicle ? { make: state.vehicle.make, model: state.vehicle.model, variant: state.vehicle.variant, year: state.vehicle.year, condition: state.vehicle.condition, colour: state.vehicle.colour } : null,
+    km: $('km').value, work_phone: $('wphone').value, work_phone_type: $('wtype').value }));
   DOCS.forEach(d => { const f = state.files[d.key], i = state.docs[d.key]; if (f && i && i.status !== 'bad') fd.append(d.key, f, f.name); });
   sending = true; sentMsg = 'Sending to Signio…'; update();
   try {
@@ -933,6 +1020,7 @@ async function sendPack() {
     const j = await r.json().catch(() => ({}));
     const lines = [j.message || (typeof j.detail === 'string' ? j.detail : 'Something went wrong (HTTP ' + r.status + ').')];
     if (j.reference) lines.push('Signio reference: ' + j.reference);
+    if (state.vehicle) lines.push('Vehicle: ' + state.vehicle.title + (v.price ? ' at ' + fmt(v.price) : '') + ($('km').value ? ', ' + Math.round(+$('km').value).toLocaleString('en-ZA') + ' km' : ''));
     (j.documents || []).forEach(d => { const lbl = (DOCS.find(x => x.key === d.key) || {}).label || d.key; lines.push('• ' + lbl + ': ' + d.message); });
     sentMsg = lines.join('\n');
   } catch (err) { sentMsg = 'Could not reach the server. Check your connection and try again.'; }
@@ -940,7 +1028,55 @@ async function sendPack() {
 }
 $('dealer-body').addEventListener('click', e => { if (e.target.id === 'send-pack' && !sending) sendPack(); });
 
+// ---- Vehicle picker: search the same listings as the car search pages and fill the vehicle details.
+let vResults = [], vTimer = null;
+function renderVehicle(clashes) {
+  const box = $('vchosen'), v = state.vehicle;
+  if (!box) return;
+  if (!v) { box.hidden = true; box.innerHTML = ''; return; }
+  box.hidden = false;
+  box.innerHTML = '<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><div><strong>' + esc(v.title) + '</strong><br>' +
+    esc(v.year + ' · ' + v.condition + ' · ' + Math.round(v.mileage).toLocaleString('en-ZA') + ' km · ' + v.colour) + '</div>' +
+    '<button class="btn" type="button" id="vclear">Clear</button></div>' +
+    '<p class="small muted" style="margin:8px 0 0">The price and odometer reading come from the listing and are filled in below. The odometer is the dealer\'s advertised reading, so check it against the car\'s dashboard.' +
+    (clashes && clashes.length ? ' ' + clashes.map(c => 'Your own ' + FIELD_LABEL[c.f] + ' (' + esc(showField(c.f, c.cur)) + ') was kept.').join(' ') : '') + '</p>';
+}
+function selectVehicle(l) {
+  clearAuto('km'); $('km').value = ''; delete state.touched.km; dealerKm = false; kmVerified = false;
+  state.vehicle = { dealer: l.dealer, city: l.city, id: l.id, title: l.title, make: l.make, model: l.model_name, variant: l.variant, year: l.year, condition: l.condition, mileage: l.mileage, colour: l.colour, price: l.price };
+  $('vq').value = ''; $('vlist').hidden = true;
+  const r = applyFills('vehicle', { price: l.price, km: l.mileage });
+  renderVehicle(r.clashes); update();
+}
+function paintVehicleList(items, msg) {
+  const ul = $('vlist');
+  vResults = items;
+  ul.hidden = !items.length && !msg;
+  ul.innerHTML = items.length ? items.map((l, i) => '<li><button type="button" class="vitem" data-i="' + i + '"><span><span class="t">' + esc(l.title) + '</span><br><span class="small muted">' +
+    esc(l.condition + ' · ' + Math.round(l.mileage).toLocaleString('en-ZA') + ' km · ' + l.colour + ' · ' + l.dealer + ', ' + l.city) + '</span></span><span class="p">' + fmt(l.price) + '</span></button></li>').join('')
+    : '<li class="small muted">' + esc(msg) + '</li>';
+}
+let vSeq = 0;
+async function searchVehicles() {
+  const q = $('vq').value.trim(), mine = ++vSeq;
+  try {
+    const r = await fetch('/api/search?q=' + encodeURIComponent(q));
+    if (!r.ok) throw new Error();
+    const j = await r.json();
+    if (mine !== vSeq) return; // a newer search has started, so this answer is stale
+    paintVehicleList(j.listings.slice(0, 8), 'No cars match that. Try just the make or the model.');
+  } catch (e) { if (mine === vSeq) paintVehicleList([], 'The car list could not be loaded. Enter the price and odometer reading below instead.'); }
+}
+$('vq').addEventListener('input', () => { clearTimeout(vTimer); vTimer = setTimeout(searchVehicles, 200); });
+$('vq').addEventListener('focus', searchVehicles);
+$('vlist').addEventListener('click', e => { const b = e.target.closest('.vitem'); if (b) selectVehicle(vResults[+b.dataset.i]); });
+$('vchosen').addEventListener('click', e => { if (e.target.id === 'vclear') { state.vehicle = null; if (state.auto.km && state.auto.km.src === 'vehicle') { clearAuto('km'); $('km').value = ''; } dealerKm = false; kmVerified = false; renderVehicle(); update(); } });
+document.addEventListener('click', e => { if (!e.target.closest('#vehicle-card')) $('vlist').hidden = true; });
+
 loadSample('clean');
+// A link such as /finance-check.html?listing=hilux-1 (from a car's page) opens with that car already chosen.
+const wanted = new URLSearchParams(location.search).get('listing');
+if (wanted) fetch('/api/listings/' + encodeURIComponent(wanted)).then(r => r.ok ? r.json() : null).then(j => { if (j) selectVehicle(j.listing); }).catch(() => {});
 </script>
 
 </body></html>

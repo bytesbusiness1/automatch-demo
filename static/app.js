@@ -315,6 +315,7 @@
           <div style="margin-top:18px;display:flex;gap:12px;flex-wrap:wrap">
             <button class="btn" id="view">View on ${esc(l.source)} ↗</button>
             <a class="btn ghost" href="#/model/${l.model}">Compare all ${esc(l.model_name)} versions</a>
+            <a class="btn ghost" href="/finance-check.html?listing=${encodeURIComponent(l.id)}">Check finance for this car</a>
           </div>
         </div>
       </section>
