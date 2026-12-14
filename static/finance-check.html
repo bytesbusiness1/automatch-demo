@@ -1045,7 +1045,9 @@ function selectVehicle(l) {
   clearAuto('km'); $('km').value = ''; delete state.touched.km; dealerKm = false; kmVerified = false;
   state.vehicle = { dealer: l.dealer, city: l.city, id: l.id, title: l.title, make: l.make, model: l.model_name, variant: l.variant, year: l.year, condition: l.condition, mileage: l.mileage, colour: l.colour, price: l.price };
   $('vq').value = ''; $('vlist').hidden = true;
-  const r = applyFills('vehicle', { price: l.price, km: l.mileage });
+  const fills = { km: l.mileage };
+  if (!(state.auto.price && state.auto.price.src === 'quote')) fills.price = l.price; // a dealer quote beats the advertised price
+  const r = applyFills('vehicle', fills);
   renderVehicle(r.clashes); update();
 }
 function paintVehicleList(items, msg) {
