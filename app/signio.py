@@ -144,8 +144,9 @@ def build_application_xml(app: dict) -> str:
             raise SubmissionError("Work phone number must be exactly 10 digits.")
         if work_type not in {"Land line", "Cell"}:
             raise SubmissionError("Choose whether the work phone number is a Land line or a Cell.")
-        extras.append(("customerWorkPhoneNumberType", work_type))
         extras.append(("customerWorkPhoneNumber", work_phone))
+        extras.append(("customerWorkPhoneNumberType", work_type))
+        
 
     # Vehicle chosen on the page (all optional).
     vehicle = app.get("vehicle")
