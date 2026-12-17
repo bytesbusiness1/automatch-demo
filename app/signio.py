@@ -208,16 +208,13 @@ def build_application_xml(app: dict) -> str:
         ("xsdVersion", XSD_VERSION),
     ] + extras
 
-    MAPPINGS = {"customerWorkPhoneNumber": "170", "customerWorkPhoneNumberType": "null"}
-
     root = ET.Element("signioPackage")
     bundle = ET.SubElement(root, "dataBundle")
     for name, value in fields:
-        attrs = {"formFieldName": name}
-        if name in MAPPINGS:
-            attrs["mapping"] = MAPPINGS[name]
-        el = ET.SubElement(bundle, "field", attrs)
+        el = ET.SubElement(bundle, "field", {"formFieldName": name})
         el.text = value
+    body = ET.tostring(root, encoding="unicode")  # escapes &, < and > in names
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + body
 
 
 # ---------------------------------------------------------------- HTTP
